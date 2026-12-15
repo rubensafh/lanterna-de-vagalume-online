@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"></script>
 <style>
   :root{
     --bg:#12241c; --bg2:#0b1a13; --panel:#1c3528; --panel2:#244434; --ink:#fdf6e3;
@@ -57,6 +57,11 @@
   .join-row{display:flex;gap:10px}.join-row input{flex:1;min-width:0}.join-row button{flex:0 0 auto}
   #lobby-error{background:#5a2413;color:#ffd9c4;border:2px solid #e2703a;border-radius:16px;padding:12px 16px;font-weight:800;margin-top:14px}
   #lobby-status{text-align:center;font-weight:900;color:var(--amber2);margin-top:14px;min-height:24px}
+  #btn-retry{width:100%;min-height:54px;font-size:18px;margin-top:12px}
+  #conn-label{font-weight:900;color:var(--muted);font-size:15px}
+  #setup-players{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:0 auto 14px;max-width:900px}
+  #setup-players .player{background:var(--panel);border:2px solid var(--line);border-radius:999px;padding:7px 16px}
+  #setup-conn{font-weight:900;color:var(--muted);margin-bottom:12px}
   .lobby-note{color:var(--muted);font-weight:700;font-size:14px;text-align:center;margin-top:16px;line-height:1.45}
 
   /* ---------- Game layout ---------- */
@@ -160,6 +165,11 @@
   #turn-banner{margin:0 0 10px;background:var(--panel);border:3px solid var(--line);border-radius:18px;padding:12px 18px;font-family:"Baloo 2","Nunito",sans-serif;font-size:clamp(19px,2.6vw,27px);font-weight:800;line-height:1.25}
   #turn-banner.mine{background:linear-gradient(180deg,var(--amber2),var(--amber));color:#4a2f00;border-color:#b97e14;box-shadow:var(--shadow)}
   #turn-banner small{display:block;font-family:"Nunito",sans-serif;font-size:15px;font-weight:900;opacity:.85}
+  #endturn-prompt{margin:0 0 10px;background:linear-gradient(180deg,var(--amber2),var(--amber));color:#4a2f00;border:3px solid #b97e14;border-radius:18px;padding:14px 18px;box-shadow:var(--shadow);font-weight:900;font-size:clamp(17px,2.4vw,22px);line-height:1.35}
+  #endturn-prompt .row{margin-top:10px}
+  #endturn-prompt button{min-height:52px;font-size:17px}
+  #btn-prompt-end{background:#12350f;color:#eaffea}
+  #btn-prompt-continue{background:transparent;border:3px solid #4a2f00;color:#4a2f00}
   #turn-notice{position:fixed;left:50%;top:calc(18px + env(safe-area-inset-top,0px));transform:translateX(-50%) translateY(-16px);z-index:70;pointer-events:none;opacity:0;transition:.25s;width:min(680px,94vw);background:#10241a;color:#fdf6e3;border:3px solid var(--amber);border-radius:22px;padding:16px 22px;font-family:"Baloo 2","Nunito",sans-serif;font-size:clamp(20px,3.4vw,30px);font-weight:800;line-height:1.3;text-align:center;box-shadow:var(--shadow)}
   #turn-notice.show{opacity:1;transform:translateX(-50%)}
   .hero-chip.current{background:color-mix(in srgb,var(--amber) 28%,var(--chip));box-shadow:inset 0 0 0 3px var(--amber)}
@@ -189,12 +199,13 @@
         <input id="join-code" class="code" maxlength="5" placeholder="CÓDIGO" autocomplete="off" aria-label="Código da sala" />
         <button id="btn-join" class="btn-green">Entrar na sala</button>
       </div>
-      <button id="btn-solo" class="btn-ghost">Testar sozinho neste aparelho</button>
+      <button id="btn-solo" class="btn-ghost">Testar sozinho neste aparelho (sem online)</button>
     </div>
 
     <div id="lobby-error" class="hidden" role="alert"></div>
     <div id="lobby-status" aria-live="polite"></div>
-    <p class="lobby-note">Quem cria a sala recebe um código de 5 letras. Passe o código para o seu amigo: ele abre esta mesma página, digita o código e entra na mesma aventura — mapas, dados, PV e narração sincronizados em tempo real. Sem conta e sem senha.</p>
+    <button id="btn-retry" class="btn-amber hidden">↻ Tentar de novo</button>
+    <p class="lobby-note">Quem cria a sala recebe um código de 5 letras e vira o mestre. O amigo abre esta mesma página, escreve o nome, digita o código e toca em “Entrar na sala” (sem criar outra sala!). Só entra de verdade quando aparecer “Conectado ao mestre” — e o mestre vê o nome do amigo na tela. Personagens, mapa, dados, PV, chat e narração ficam sincronizados. Sem conta e sem senha.</p>
   </div>
 </section>
 
@@ -202,6 +213,7 @@
 <section id="game" class="hidden">
   <header id="topbar">
     <span class="room"><span id="conn-dot" class="conn-dot"></span>Sala <b id="room-code">-----</b></span>
+    <span id="conn-label" aria-live="polite"></span>
     <button id="btn-copy-code">Copiar código</button>
     <button id="btn-copy-invite">Copiar convite</button>
     <span class="spacer"></span>
@@ -216,6 +228,8 @@
     <div id="setup-head">
       <h2>Quem vai jogar?</h2>
       <p id="setup-sub"></p>
+      <div id="setup-conn" aria-live="polite"></div>
+      <div id="setup-players" aria-live="polite"></div>
       <div class="row" style="justify-content:center">
         <span id="setup-counter"></span>
         <button id="btn-start" class="btn-amber">🏮 Começar a aventura</button>
@@ -232,6 +246,13 @@
         <span id="objective"></span>
       </div>
       <div id="turn-banner" aria-live="polite"></div>
+      <div id="endturn-prompt" class="hidden" role="alertdialog" aria-live="assertive">
+        <span id="endturn-prompt-text">Não há nada por perto para fazer uma ação rápida. Deseja encerrar seu turno?</span>
+        <div class="row">
+          <button id="btn-prompt-end">⏭️ Encerrar turno</button>
+          <button id="btn-prompt-continue">Continuar turno</button>
+        </div>
+      </div>
       <div id="map-wrap">
         <img id="map-img" class="map" alt="Mapa ilustrado da cena" />
         <svg id="map-svg" preserveAspectRatio="none" aria-label="Grade de passos do mapa"></svg>
@@ -787,14 +808,16 @@ function applyIntent(state,playerId,intent,rng){
       return {ok:true};
     }
     case "setupHeroName": {
-      if(!player.host) return {ok:false,error:"Só o mestre edita o nome do herói."};
+      if(!player.host&&state.claims[intent.heroId]!==playerId)
+        return {ok:false,error:"Reivindique o herói para editar o nome dele (ou peça ao mestre)."};
       var hn=String(intent.name||"").trim().slice(0,20);
       if(hn&&hn!==heroDef(intent.heroId).name) state.heroNames[intent.heroId]=hn;
       else delete state.heroNames[intent.heroId];
       return {ok:true};
     }
     case "setupPlayerName": {
-      if(!player.host) return {ok:false,error:"Só o mestre anota quem vai jogar."};
+      if(!player.host&&state.claims[intent.heroId]!==playerId)
+        return {ok:false,error:"Reivindique o herói para anotar seu nome nele (ou peça ao mestre)."};
       var pn=String(intent.name||"").trim().slice(0,24);
       if(pn) state.setupPlayerNames[intent.heroId]=pn; else delete state.setupPlayerNames[intent.heroId];
       return {ok:true};
@@ -841,29 +864,58 @@ function applyIntent(state,playerId,intent,rng){
 </script>
 
 <script>
-/* ================= Interface + rede (WebRTC via PeerJS) ================= */
+/* ================= Interface + rede (relay MQTT sobre WSS) =================
+   Transporte: MQTT via WebSocket seguro, com brokers públicos de reserva.
+   Diferente do WebRTC puro (PeerJS), o relay atravessa NAT/CGNAT de rede
+   móvel e redes que bloqueiam conexão direta entre aparelhos.
+   O mestre é a autoridade: convidados enviam intenções, o mestre valida,
+   aplica e publica o estado completo (retido) para todos. Ninguém joga
+   uma partida local silenciosa: o convidado só sai do lobby depois que o
+   estado da sala volta contendo o próprio jogador. */
 var CLASS_LABEL={barbaro:"Bárbaro",paladina:"Paladina",ladino:"Ladino",maga:"Maga",bardo:"Bardo"};
 var AGILITY={torg:0,lira:1,pip:2,mira:1,bento:1};
 var EQUIPMENT={torg:"Machadinha de madeira e capa quentinha",lira:"Espadinha e escudo brilhante",
   pip:"Adaguinha de madeira e capuz verde",mira:"Cajado com cristal azul",bento:"Alaúde e chapéu roxo"};
-var PEER_PREFIX="lanterna-vagalume-sala-";
+var NET_VERSION=2;
 var CODE_CHARS="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+var BROKERS=[
+  {name:"servidor 1",url:"wss://broker.emqx.io:8084/mqtt"},
+  {name:"servidor 2",url:"wss://broker.hivemq.com:8884/mqtt"},
+  {name:"servidor 3",url:"wss://test.mosquitto.org:8081/mqtt"}
+];
+var MQTT_CDNS=[
+  "https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js",
+  "https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js",
+  "https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"
+];
 
-var myId="p"+Math.random().toString(36).slice(2,10);
+var myId="p"+Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
 var myName="", role=null, roomCode="", state=null, selectedHero=null;
-var peer=null, hostConn=null, guestConns={}, connPlayer={};
+var mqttClient=null, netConnected=false, netBroker=null, lastSeq=-1;
+var hostLastSeen=0, hostOfflineShown=false, heartbeatTimer=null, watchdogTimer=null;
+var seenIntents={}, intentCounter=0, lobbyRetryFn=null, joining=false;
 var lastNarration="", displayPos={}, animating={}, lastTurnKey="", lastTurnNoticeId=0;
+var dismissedPromptKey="";
 var $=function(id){return document.getElementById(id);};
 
 function toast(msg){
   var t=$("toast"); t.textContent=msg; t.classList.add("show");
-  clearTimeout(t._h); t._h=setTimeout(function(){t.classList.remove("show");},3400);
+  clearTimeout(t._h); t._h=setTimeout(function(){t.classList.remove("show");},4200);
 }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(ch){
   return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]; }); }
 function isHost(){ return role==="host"||role==="solo"; }
 function myPlayer(){ return state?playerById(state,myId):null; }
 function activeHeroes(){ return state.heroes.filter(function(h){return state.activeHeroes.indexOf(h.id)>=0;}); }
+function topicBase(){ return "lanterna-vagalume/v"+NET_VERSION+"/"+roomCode.toLowerCase(); }
+function normalizeCode(raw){
+  return String(raw||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+}
+function validCode(code){
+  if(code.length!==5) return false;
+  for(var i=0;i<code.length;i++) if(CODE_CHARS.indexOf(code[i])<0) return false;
+  return true;
+}
 
 /* ---------- Figurinhas dos heróis (SVG) ---------- */
 function figureSVG(def,size){
@@ -905,6 +957,20 @@ function enemySVG(kind,size){
     +'<path d="M24 33 Q30 38 36 33" stroke="#24351f" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>';
 }
 
+/* ---------- Estado da conexão na tela ---------- */
+function setConnLabel(text,ok){
+  var el=$("conn-label"); if(el) el.textContent=text;
+  var dot=$("conn-dot"); if(dot) dot.classList.toggle("off",!ok);
+  var sc=$("setup-conn"); if(sc) sc.textContent=text;
+}
+function refreshConnLabel(){
+  if(role==="solo"){ setConnLabel("Teste local — sem online",false); return; }
+  if(!netConnected){ setConnLabel("Reconectando…",false); return; }
+  var n=state?state.players.filter(function(p){return p.connected;}).length:1;
+  if(role==="host") setConnLabel("Online · "+n+(n===1?" jogador na sala":" jogadores na sala"),true);
+  else setConnLabel("Conectado ao mestre · "+n+" na sala",true);
+}
+
 /* ---------- Envio de intenções ---------- */
 function sendIntent(intent){
   if(isHost()){
@@ -913,26 +979,55 @@ function sendIntent(intent){
     state.seq++;
     broadcastState();
     render();
-  }else if(hostConn&&hostConn.open){
-    hostConn.send({type:"intent",intent:intent});
+  }else if(mqttClient&&netConnected){
+    intentCounter++;
+    mqttClient.publish(topicBase()+"/intent",
+      JSON.stringify({playerId:myId,intentId:myId+"-"+intentCounter,intent:intent}),{qos:1});
   }else{
-    toast("Sem conexão com o mestre agora. Tente reconectar.");
+    toast("Sem conexão com o mestre: a ação NÃO foi enviada. Aguarde reconectar e tente de novo.");
+    showBanner("Você está sem conexão com a sala. Suas ações não estão chegando ao mestre.",[
+      {label:"Reconectar agora",fn:function(){ hideBanner(); forceReconnect(); }}]);
   }
 }
 function broadcastState(){
-  if(role!=="host") return;
-  Object.keys(guestConns).forEach(function(pid){
-    var c=guestConns[pid];
-    if(c&&c.open) c.send({type:"state",state:state});
-  });
+  if(role!=="host"||!mqttClient) return;
+  mqttClient.publish(topicBase()+"/state",JSON.stringify(state),{qos:1,retain:true});
+  refreshConnLabel();
+}
+function publishPresence(offline){
+  if(!mqttClient||role==="solo") return;
+  mqttClient.publish(topicBase()+"/presence/"+myId,
+    JSON.stringify({id:myId,name:myName,host:role==="host",offline:!!offline,ts:Date.now()}),
+    {qos:1,retain:true});
+}
+function publishHostBeacon(offline){
+  if(!mqttClient||role!=="host") return;
+  mqttClient.publish(topicBase()+"/host",
+    JSON.stringify({hostId:myId,name:myName,offline:!!offline,ts:Date.now(),v:NET_VERSION}),
+    {qos:1,retain:true});
+}
+function forceReconnect(){
+  if(mqttClient){ try{ mqttClient.reconnect(); }catch(e){} }
 }
 
-/* ---------- Lobby / conexão ---------- */
+/* ---------- Lobby ---------- */
 function lobbyError(msg){
   var e=$("lobby-error");
   if(msg){ e.textContent=msg; e.classList.remove("hidden"); } else e.classList.add("hidden");
 }
 function lobbyStatus(msg){ $("lobby-status").textContent=msg||""; }
+function setLobbyBusy(busy){
+  joining=busy;
+  ["btn-create","btn-join","btn-solo"].forEach(function(id){ $(id).disabled=busy; });
+  if(busy) $("btn-retry").classList.add("hidden");
+}
+function lobbyFail(msg,retryFn){
+  setLobbyBusy(false);
+  lobbyStatus("");
+  lobbyError(msg);
+  lobbyRetryFn=retryFn||null;
+  $("btn-retry").classList.toggle("hidden",!retryFn);
+}
 function readName(){
   var n=$("player-name").value.trim();
   if(!n){ lobbyError("Escreva seu nome de jogador primeiro — é assim que seu amigo vai te ver na sala."); $("player-name").focus(); return null; }
@@ -942,9 +1037,6 @@ function makeCode(){
   var s=""; for(var i=0;i<5;i++) s+=CODE_CHARS[Math.floor(Math.random()*CODE_CHARS.length)];
   return s;
 }
-function peerUnavailable(){
-  lobbyError("Não consegui carregar a conexão online neste aparelho. Confira a internet e recarregue a página — ou teste sozinho enquanto isso.");
-}
 function enterGame(){
   $("lobby").classList.add("hidden");
   $("game").classList.remove("hidden");
@@ -952,146 +1044,379 @@ function enterGame(){
   buildSceneSelect();
   lastNarration=""; lastTurnKey="";
   lastTurnNoticeId=state?(state.turnNoticeId||0):0;
+  refreshConnLabel();
   render();
 }
-function createRoom(){
-  var name=readName(); if(!name) return;
-  if(typeof Peer==="undefined"){ peerUnavailable(); return; }
-  myName=name; role="host"; roomCode=makeCode();
-  lobbyStatus("Criando a sala "+roomCode+"...");
-  startHostPeer(0);
+
+/* ---------- Carregar a biblioteca MQTT (com CDNs de reserva) ---------- */
+function ensureMqttLib(cb){
+  if(window.mqtt&&window.mqtt.connect){ cb(true); return; }
+  var i=0;
+  (function next(){
+    if(i>=MQTT_CDNS.length){ cb(false); return; }
+    var s=document.createElement("script");
+    s.src=MQTT_CDNS[i++];
+    s.onload=function(){ if(window.mqtt&&window.mqtt.connect) cb(true); else next(); };
+    s.onerror=next;
+    document.head.appendChild(s);
+  })();
 }
-function startHostPeer(attempt){
-  peer=new Peer(PEER_PREFIX+roomCode.toLowerCase());
-  peer.on("open",function(){
-    state=freshRoom({id:myId,name:myName,host:true,connected:true});
-    lobbyStatus("");
-    enterGame();
-    toast("Sala criada! Passe o código "+roomCode+" para o seu amigo.");
+
+/* Conecta num broker. onReady(client) ou onFail(). O will publica a
+   presença offline se o aparelho cair sem sair da sala. */
+function connectBroker(broker,onReady,onFail){
+  var done=false;
+  var client;
+  try{
+    client=window.mqtt.connect(broker.url,{
+      clientId:"lv-"+myId+"-"+Math.random().toString(36).slice(2,8),
+      clean:true, connectTimeout:9000, reconnectPeriod:0, keepalive:30,
+      will:{ topic:topicBase()+"/presence/"+myId,
+             payload:JSON.stringify({id:myId,name:myName,host:role==="host",offline:true,ts:Date.now()}),
+             qos:1, retain:true }
+    });
+  }catch(e){ onFail(); return null; }
+  var timer=setTimeout(function(){
+    if(done) return; done=true;
+    try{ client.end(true); }catch(e){}
+    onFail();
+  },10000);
+  client.on("connect",function(){
+    if(done) return; done=true; clearTimeout(timer);
+    client.options.reconnectPeriod=3000; /* daqui em diante, reconecta sozinho */
+    onReady(client);
   });
-  peer.on("connection",function(conn){ handleGuestConn(conn); });
-  peer.on("error",function(err){
-    if(err&&err.type==="unavailable-id"&&attempt<4){
-      roomCode=makeCode(); try{peer.destroy();}catch(e){}
-      startHostPeer(attempt+1); return;
+  client.on("error",function(){
+    if(done) return; done=true; clearTimeout(timer);
+    try{ client.end(true); }catch(e){}
+    onFail();
+  });
+  return client;
+}
+function wireClientEvents(client,onMessage,onReconnected){
+  var firstConnect=true;
+  client.on("message",onMessage);
+  client.on("connect",function(){
+    netConnected=true;
+    if(firstConnect){ firstConnect=false; return; }
+    /* Reconexão automática: republica presença e pede o estado atual. */
+    publishPresence(false);
+    if(role==="host"){ publishHostBeacon(false); broadcastState(); toast("Reconectado! A sala continua aberta."); }
+    if(role==="guest"){
+      client.publish(topicBase()+"/join",
+        JSON.stringify({playerId:myId,name:myName,v:NET_VERSION}),{qos:1});
+      toast("Reconectado à sala!");
     }
-    lobbyStatus("");
-    lobbyError("A conexão online foi bloqueada ou caiu ("+(err&&err.type?err.type:"erro")+"). Confira a internet e tente de novo — algumas redes de escola/empresa bloqueiam esse tipo de conexão.");
-    showBanner("A conexão da sala caiu. Toque em tentar de novo para reabrir a sala com o mesmo código.",[
-      {label:"Tentar de novo",fn:function(){ hideBanner(); startHostPeer(0); }}]);
+    hideBanner();
+    refreshConnLabel();
+    if(onReconnected) onReconnected();
   });
-  peer.on("disconnected",function(){ if(peer&&!peer.destroyed) peer.reconnect(); });
+  client.on("offline",function(){ netConnected=false; refreshConnLabel(); });
+  client.on("close",function(){ netConnected=false; refreshConnLabel(); });
+  client.on("error",function(){ /* o reconnectPeriod cuida da volta */ });
 }
-function handleGuestConn(conn){
-  conn.on("data",function(msg){
-    if(!msg) return;
-    if(msg.type==="hello"){
-      var pid=msg.playerId, name=String(msg.name||"Jogador").slice(0,24);
-      var existing=playerById(state,pid);
-      if(!existing&&state.players.length>=5){
-        conn.send({type:"full"});
-        setTimeout(function(){try{conn.close();}catch(e){}},300);
+function startHeartbeat(){
+  stopHeartbeat();
+  heartbeatTimer=setInterval(function(){
+    if(!netConnected) return;
+    publishPresence(false);
+    if(role==="host") publishHostBeacon(false);
+  },8000);
+  if(role==="guest"){
+    watchdogTimer=setInterval(function(){
+      if(!state) return;
+      var stale=Date.now()-hostLastSeen>26000;
+      if(stale&&!hostOfflineShown){
+        hostOfflineShown=true;
+        setConnLabel("Mestre sem sinal — aguardando…",false);
+        showBanner("O mestre parece ter caído ou fechado a sala. Seu herói continua guardado; se ele voltar com o mesmo código, a partida continua daqui.",[
+          {label:"Reconectar agora",fn:function(){ hideBanner(); forceReconnect(); }},
+          {label:"Sair da sala",fn:function(){ hideBanner(); leaveRoom(); }}]);
+      }else if(!stale&&hostOfflineShown){
+        hostOfflineShown=false;
+        hideBanner();
+        toast("O mestre voltou! Partida sincronizada.");
+        refreshConnLabel();
+      }
+    },4000);
+  }
+}
+function stopHeartbeat(){
+  if(heartbeatTimer) clearInterval(heartbeatTimer);
+  if(watchdogTimer) clearInterval(watchdogTimer);
+  heartbeatTimer=watchdogTimer=null;
+}
+
+/* ---------- Criar sala (mestre) ---------- */
+function createRoom(){
+  if(joining) return;
+  var name=readName(); if(!name) return;
+  myName=name; role="host"; roomCode=makeCode();
+  setLobbyBusy(true); lobbyError("");
+  lobbyStatus("Criando a sala "+roomCode+" e conectando ao servidor da mesa…");
+  ensureMqttLib(function(ok){
+    if(!ok){ lobbyFail("Não consegui carregar a conexão online neste aparelho. Confira a internet, recarregue a página e tente de novo.",createRoom); return; }
+    tryHostBroker(0,0);
+  });
+}
+function tryHostBroker(brokerIdx,codeAttempts){
+  if(brokerIdx>=BROKERS.length){
+    lobbyFail("Não consegui conectar ao servidor da mesa em nenhuma tentativa. Confira a internet dos dois aparelhos e tente de novo.",createRoom);
+    return;
+  }
+  lobbyStatus("Criando a sala "+roomCode+" ("+BROKERS[brokerIdx].name+")…");
+  connectBroker(BROKERS[brokerIdx],function(client){
+    /* Antes de assumir o código, confere se outra sala viva já usa ele. */
+    var claimed=false, collision=false;
+    var claimTimer=setTimeout(function(){
+      if(claimed) return; claimed=true;
+      if(collision){
+        try{ client.end(true); }catch(e){}
+        if(codeAttempts<5){ roomCode=makeCode(); tryHostBroker(brokerIdx,codeAttempts+1); }
+        else lobbyFail("Não consegui um código livre agora. Toque em tentar de novo.",createRoom);
         return;
       }
-      if(existing){ existing.name=name; existing.connected=true; }
-      else{
-        state.players.push({id:pid,name:name,host:false,connected:true});
-        journal(state,name+" entrou na sala.");
-        toast(name+" entrou na sala! 🎉");
-      }
-      connPlayer[conn.peer]=pid;
-      guestConns[pid]=conn;
-      state.seq++;
-      conn.send({type:"state",state:state});
-      broadcastState();
-      render();
-    }else if(msg.type==="intent"){
-      var pid2=connPlayer[conn.peer];
-      if(!pid2) return;
-      var res=applyIntent(state,pid2,msg.intent);
-      if(!res.ok){ conn.send({type:"error",message:res.error}); return; }
-      state.seq++;
-      broadcastState();
-      render();
+      claimRoomAsHost(client,BROKERS[brokerIdx]);
+    },1400);
+    client.subscribe(topicBase()+"/host",{qos:1},function(){});
+    client.on("message",function(topic,payload){
+      if(claimed||topic!==topicBase()+"/host") return;
+      try{
+        var h=JSON.parse(payload.toString());
+        if(h&&h.hostId!==myId&&!h.offline&&Date.now()-h.ts<30000) collision=true;
+      }catch(e){}
+    });
+  },function(){ tryHostBroker(brokerIdx+1,codeAttempts); });
+}
+function claimRoomAsHost(client,broker){
+  mqttClient=client; netBroker=broker; netConnected=true; lastSeq=0;
+  state=freshRoom({id:myId,name:myName,host:true,connected:true});
+  seenIntents={};
+  client.subscribe([topicBase()+"/join",topicBase()+"/intent",topicBase()+"/presence/+"],{qos:1});
+  wireClientEvents(client,hostOnMessage);
+  publishHostBeacon(false);
+  publishPresence(false);
+  broadcastState();
+  startHeartbeat();
+  setLobbyBusy(false); lobbyStatus("");
+  enterGame();
+  toast("Sala "+roomCode+" online! Passe o código para o seu amigo — quando ele entrar, o nome dele aparece aqui.");
+}
+function hostOnMessage(topic,payload){
+  var msg;
+  try{ msg=JSON.parse(payload.toString()); }catch(e){ return; }
+  if(!msg||!state) return;
+  var base=topicBase();
+  if(topic===base+"/join"){
+    var pid=String(msg.playerId||""), name=String(msg.name||"Jogador").slice(0,24);
+    if(!pid||pid===myId) return;
+    if(msg.v!==NET_VERSION){
+      mqttClient.publish(base+"/reply/"+pid,JSON.stringify({type:"version",
+        message:"A página do seu amigo está numa versão antiga do jogo. Peça para ele recarregar a página (fechar e abrir de novo) e entrar outra vez."}),{qos:1});
+      return;
     }
-  });
-  conn.on("close",function(){
-    var pid=connPlayer[conn.peer];
-    if(pid){
-      var p=playerById(state,pid);
-      if(p){ p.connected=false; journal(state,p.name+" desconectou (o herói dele fica guardado)."); }
-      delete guestConns[pid];
+    var existing=playerById(state,pid);
+    if(!existing&&state.players.length>=5){
+      mqttClient.publish(base+"/reply/"+pid,JSON.stringify({type:"full",
+        message:"Essa sala já tem 5 jogadores. Peça para o mestre abrir outra sala."}),{qos:1});
+      return;
+    }
+    if(existing){
+      var wasOffline=!existing.connected;
+      existing.name=name; existing.connected=true;
+      if(wasOffline){ journal(state,name+" reconectou na sala."); toast(name+" reconectou! 🎉"); }
+    }else{
+      state.players.push({id:pid,name:name,host:false,connected:true});
+      journal(state,name+" entrou na sala.");
+      toast(name+" entrou na sala! 🎉");
+    }
+    state.seq++;
+    broadcastState();
+    render();
+  }else if(topic===base+"/intent"){
+    var pid2=String(msg.playerId||"");
+    if(!pid2||!msg.intent) return;
+    if(msg.intentId){
+      if(seenIntents[msg.intentId]) return; /* reenvio após reconexão */
+      seenIntents[msg.intentId]=true;
+      if(Object.keys(seenIntents).length>400) seenIntents={};
+    }
+    var res=applyIntent(state,pid2,msg.intent);
+    if(!res.ok){
+      mqttClient.publish(base+"/reply/"+pid2,
+        JSON.stringify({type:"error",message:res.error}),{qos:1});
+      return;
+    }
+    state.seq++;
+    broadcastState();
+    render();
+  }else if(topic.indexOf(base+"/presence/")===0){
+    var pp=playerById(state,String(msg.id||""));
+    if(!pp||pp.id===myId) return;
+    if(msg.offline&&pp.connected){
+      pp.connected=false;
+      journal(state,pp.name+" desconectou (o herói dele fica guardado).");
+      toast(pp.name+" desconectou.");
+      state.seq++; broadcastState(); render();
+    }else if(!msg.offline&&!pp.connected){
+      pp.connected=true;
+      journal(state,pp.name+" reconectou na sala.");
       state.seq++; broadcastState(); render();
     }
-  });
-  conn.on("error",function(){});
+  }
 }
+
+/* ---------- Entrar na sala (convidado) ---------- */
 function joinRoom(codeOverride){
-  var name=myName||readName(); if(!name) return;
-  if(typeof Peer==="undefined"){ peerUnavailable(); return; }
-  var code=(codeOverride||$("join-code").value).trim().toUpperCase();
-  if(code.length!==5){ lobbyError("O código da sala tem 5 letras/números. Confira com quem criou a sala."); return; }
+  if(joining) return;
+  var name=myName&&codeOverride?myName:readName();
+  if(!name) return;
+  var code=normalizeCode(codeOverride||$("join-code").value);
+  if(!validCode(code)){
+    lobbyError("O código da sala tem 5 letras/números (sem I, L, O, 0 ou 1). Confira o código com quem criou a sala e digite de novo.");
+    $("join-code").focus();
+    return;
+  }
+  $("join-code").value=code;
   myName=name; role="guest"; roomCode=code;
-  lobbyStatus("Entrando na sala "+code+"...");
-  if(peer&&!peer.destroyed){ try{peer.destroy();}catch(e){} }
-  peer=new Peer();
-  var settled=false;
-  var timeout=setTimeout(function(){
-    if(!settled){
-      lobbyStatus("");
-      lobbyError("Não consegui alcançar a sala "+code+". Confira se o código está certo, se o mestre já criou a sala e se a internet dos dois está funcionando. Algumas redes bloqueiam essa conexão — tente de novo ou troquem de rede (ex.: dados móveis).");
+  setLobbyBusy(true); lobbyError("");
+  lobbyStatus("Conectando à sala "+code+"…");
+  ensureMqttLib(function(ok){
+    if(!ok){ lobbyFail("Não consegui carregar a conexão online neste aparelho. Confira a internet, recarregue a página e tente de novo.",function(){ joinRoom(code); }); return; }
+    tryGuestBroker(0,code,false);
+  });
+}
+function tryGuestBroker(brokerIdx,code,anyConnected){
+  if(brokerIdx>=BROKERS.length){
+    if(anyConnected){
+      lobbyFail("Sala "+code+" não encontrada. Confira se o código está certinho e se o mestre já criou a sala e continua com ela aberta. Atenção: não crie outra sala — digite o código e toque em “Entrar na sala”.",
+        function(){ joinRoom(code); });
+    }else{
+      lobbyFail("Não consegui conectar ao servidor da mesa. Confira a internet e tente de novo — se estiver no Wi-Fi da escola/empresa, tente os dados móveis.",
+        function(){ joinRoom(code); });
     }
-  },15000);
-  peer.on("open",function(){
-    hostConn=peer.connect(PEER_PREFIX+code.toLowerCase(),{reliable:true});
-    hostConn.on("open",function(){
-      hostConn.send({type:"hello",playerId:myId,name:myName});
-    });
-    hostConn.on("data",function(msg){
-      if(!msg) return;
-      if(msg.type==="state"){
-        var first=!settled; settled=true; clearTimeout(timeout); lobbyStatus("");
-        state=msg.state;
-        if(first){ enterGame(); toast("Você entrou na sala "+code+"! Escolha seu herói."); }
-        else render();
-        hideBanner();
-        $("conn-dot").classList.remove("off");
-      }else if(msg.type==="error"){
-        toast(msg.message);
-      }else if(msg.type==="full"){
-        settled=true; clearTimeout(timeout); lobbyStatus("");
-        lobbyError("Essa sala já tem 5 jogadores. Peça para o mestre abrir outra sala.");
+    return;
+  }
+  lobbyStatus("Procurando a sala "+code+" ("+BROKERS[brokerIdx].name+")…");
+  connectBroker(BROKERS[brokerIdx],function(client){
+    /* Só entra se o mestre estiver vivo neste servidor e confirmar a
+       entrada devolvendo o estado com este jogador dentro. */
+    var settled=false, hostSeen=false, joinSent=false;
+    var base=topicBase();
+    var giveUp=setTimeout(function(){
+      if(settled) return; settled=true;
+      try{ client.end(true); }catch(e){}
+      tryGuestBroker(brokerIdx+1,code,true);
+    },hostSeen?0:6000);
+    function sendJoin(){
+      if(joinSent) return; joinSent=true;
+      clearTimeout(giveUp);
+      giveUp=setTimeout(function(){
+        if(settled) return; settled=true;
+        try{ client.end(true); }catch(e){}
+        lobbyFail("Achei a sala "+code+", mas o mestre não confirmou sua entrada. Peça para ele manter a sala aberta e tente de novo.",
+          function(){ joinRoom(code); });
+      },12000);
+      lobbyStatus("Sala "+code+" encontrada! Entrando e aguardando o mestre confirmar…");
+      client.publish(base+"/presence/"+myId,
+        JSON.stringify({id:myId,name:myName,host:false,offline:false,ts:Date.now()}),{qos:1,retain:true});
+      client.publish(base+"/join",
+        JSON.stringify({playerId:myId,name:myName,v:NET_VERSION}),{qos:1});
+    }
+    client.subscribe([base+"/host",base+"/state",base+"/reply/"+myId],{qos:1});
+    client.on("message",function(topic,payload){
+      if(settled) return; /* depois da entrada, quem cuida é o guestOnMessage */
+      var msg;
+      try{ msg=JSON.parse(payload.toString()); }catch(e){ return; }
+      if(topic===base+"/host"){
+        if(msg&&!msg.offline&&Date.now()-msg.ts<30000){
+          hostSeen=true; hostLastSeen=Date.now();
+          if(!settled&&!joinSent) sendJoin();
+        }
+        return;
+      }
+      if(topic===base+"/reply/"+myId){
+        if(settled){ if(msg.message) toast(msg.message); return; }
+        settled=true; clearTimeout(giveUp);
+        try{ client.end(true); }catch(e){}
+        lobbyFail(msg.message||"O mestre recusou a entrada nesta sala.",function(){ joinRoom(code); });
+        return;
+      }
+      if(topic===base+"/state"){
+        if(!msg||typeof msg.seq!=="number") return;
+        if(!settled){
+          if(!playerById(msg,myId)) return; /* ainda não fui confirmado */
+          settled=true; clearTimeout(giveUp);
+          mqttClient=client; netBroker=BROKERS[brokerIdx]; netConnected=true;
+          state=msg; lastSeq=msg.seq; hostLastSeen=Date.now(); hostOfflineShown=false;
+          wireClientEvents(client,guestOnMessage);
+          startHeartbeat();
+          setLobbyBusy(false); lobbyStatus("");
+          enterGame();
+          toast("Conectado ao mestre! Você está na sala "+code+". Escolha seu herói. 🎉");
+        }
       }
     });
-    hostConn.on("close",function(){
-      $("conn-dot").classList.add("off");
-      showBanner("A conexão com o mestre caiu. Seu herói continua guardado na sala — toque para reconectar.",[
-        {label:"Reconectar",fn:function(){ hideBanner(); joinRoom(roomCode); }}]);
-    });
-    hostConn.on("error",function(){});
-  });
-  peer.on("error",function(err){
-    if(err&&err.type==="peer-unavailable"){
-      settled=true; clearTimeout(timeout); lobbyStatus("");
-      lobbyError("Sala "+code+" não encontrada. O mestre precisa criar a sala primeiro e te passar o código certinho.");
-    }
-  });
-  peer.on("disconnected",function(){ if(peer&&!peer.destroyed) peer.reconnect(); });
+  },function(){ tryGuestBroker(brokerIdx+1,code,anyConnected); });
 }
+function guestOnMessage(topic,payload){
+  var msg;
+  try{ msg=JSON.parse(payload.toString()); }catch(e){ return; }
+  if(!msg) return;
+  var base=topicBase();
+  if(topic===base+"/host"){
+    if(msg.offline){
+      hostLastSeen=0;
+    }else{
+      hostLastSeen=Date.now();
+    }
+    return;
+  }
+  if(topic===base+"/reply/"+myId){
+    if(msg.message) toast(msg.message);
+    return;
+  }
+  if(topic===base+"/state"){
+    if(typeof msg.seq!=="number"||msg.seq<lastSeq) return;
+    lastSeq=msg.seq;
+    state=msg;
+    hostLastSeen=Date.now();
+    hideBanner();
+    refreshConnLabel();
+    render();
+  }
+}
+
+/* ---------- Teste local / sair ---------- */
 function soloRoom(){
+  if(joining) return;
   var name=readName(); if(!name) return;
   myName=name; role="solo"; roomCode="TESTE";
   state=freshRoom({id:myId,name:myName,host:true,connected:true});
   enterGame();
-  toast("Modo teste: você controla todos os heróis neste aparelho.");
+  toast("Modo teste local: só neste aparelho, sem online. Para jogar com um amigo, saia e crie uma sala.");
 }
 function leaveRoom(){
-  if(peer&&!peer.destroyed){ try{peer.destroy();}catch(e){} }
-  peer=null; hostConn=null; guestConns={}; connPlayer={}; state=null; role=null; selectedHero=null;
+  stopHeartbeat();
+  if(mqttClient){
+    try{
+      publishPresence(true);
+      if(role==="host"){
+        publishHostBeacon(true);
+        mqttClient.publish(topicBase()+"/state","",{qos:1,retain:true});
+      }
+    }catch(e){}
+    var c=mqttClient; mqttClient=null;
+    setTimeout(function(){ try{ c.end(true); }catch(e){} },250);
+  }
+  netConnected=false; netBroker=null; state=null; role=null; selectedHero=null;
+  lastSeq=-1; hostLastSeen=0; hostOfflineShown=false;
   displayPos={}; lastNarration=""; lastTurnKey=""; lastTurnNoticeId=0;
   if(window.speechSynthesis) speechSynthesis.cancel();
   $("game").classList.add("hidden");
   $("lobby").classList.remove("hidden");
+  setLobbyBusy(false); lobbyStatus(""); lobbyError("");
+  $("btn-retry").classList.add("hidden");
   hideBanner();
 }
 function showBanner(text,buttons){
@@ -1105,6 +1430,9 @@ function showBanner(text,buttons){
 }
 function hideBanner(){ $("banner").classList.add("hidden"); }
 
+</script>
+
+<script>
 function copyText(text,okMsg){
   function done(){ toast(okMsg); }
   if(navigator.clipboard&&navigator.clipboard.writeText){
@@ -1152,9 +1480,9 @@ function render(){
   $("layout").classList.toggle("hidden",setupMode);
   $("btn-setup-again").classList.toggle("hidden",setupMode||!isHost());
   renderPlayers();
-  if(setupMode){ renderSetup(); return; }
+  if(setupMode){ $("endturn-prompt").classList.add("hidden"); renderSetup(); return; }
   renderTurnBanner(); checkTurnNotice();
-  renderScene(); renderHeroChips(); renderActions(); renderNarration();
+  renderScene(); renderHeroChips(); renderActions(); checkEndTurnPrompt(); renderNarration();
   renderDice(); renderInventory(); renderChat(); renderJournal(); renderHint();
   $("host-card").classList.toggle("hidden",!isHost());
   var sel=$("scene-select"); if(sel.value!==state.sceneId) sel.value=state.sceneId;
@@ -1184,7 +1512,7 @@ function checkTurnNotice(){
   el._h=setTimeout(function(){ el.classList.remove("show"); },5200);
 }
 function renderPlayers(){
-  $("players").innerHTML=state.players.map(function(p){
+  var html=state.players.map(function(p){
     var heroId=null;
     Object.keys(state.claims).forEach(function(hid){ if(state.claims[hid]===p.id) heroId=hid; });
     return '<div class="player"><span class="conn-dot'+(p.connected?"":" off")+'"></span>'
@@ -1195,6 +1523,9 @@ function renderPlayers(){
       +(p.connected?"":'<span class="off">desconectado</span>')
       +"</div>";
   }).join("");
+  $("players").innerHTML=html;
+  $("setup-players").innerHTML=html;
+  refreshConnLabel();
 }
 function renderSetup(){
   var active=state.activeHeroes;
@@ -1205,7 +1536,7 @@ function renderSetup(){
   $("setup-wait").classList.toggle("hidden",isHost());
   $("setup-sub").textContent=isHost()
     ? "Toque em “Vai jogar” nos personagens que vão entrar na aventura. Só eles aparecem no mapa. Você pode editar o nome do herói e anotar quem vai jogar com cada um."
-    : "O mestre está escolhendo quais personagens vão jogar. Você já pode reivindicar um herói livre entre os selecionados.";
+    : "Você está conectado ao mestre! Ele escolhe quais personagens vão jogar — reivindique um herói livre e edite o nome dele se quiser. Tudo que mudar aqui aparece para todo mundo na hora.";
   var focused=document.activeElement, fid=focused&&focused.id, fval=focused&&focused.value;
   $("setup-cards").innerHTML=HEROES.map(function(def){
     var on=active.indexOf(def.id)>=0;
@@ -1222,7 +1553,7 @@ function renderSetup(){
       +'<button class="toggle '+(on?"btn-green":"btn-ghost")+'" data-toggle="'+def.id+'" '+(isHost()?"":"disabled")+">"
       +(on?"✓ Vai jogar":"Não vai jogar")+"</button>"
       +'<label class="setup-label">Nome do herói</label>'
-      +'<input id="hero-name-'+def.id+'" class="setup-input" maxlength="20" value="'+esc(hName(state,def.id))+'" '+(isHost()?"":"disabled")+' data-hero-name="'+def.id+'" />'
+      +'<input id="hero-name-'+def.id+'" class="setup-input" maxlength="20" value="'+esc(hName(state,def.id))+'" '+((isHost()||owner===myId)?"":"disabled")+' data-hero-name="'+def.id+'" />'
       +'<div class="setup-class">'+CLASS_LABEL[def.kind]+" · "+esc(def.title)+"</div>"
       +'<ul class="setup-sheet">'
       +"<li><span>Força</span><b>+"+def.attrs.forca+"</b></li>"
@@ -1235,7 +1566,7 @@ function renderSetup(){
       +'<p class="setup-ability">✨ <b>'+esc(def.ability)+":</b> "+esc(def.abilityText)+"</p>"
       +'<label class="setup-label">Nome do jogador</label>'
       +'<input id="player-name-'+def.id+'" class="setup-input" maxlength="24" placeholder="Quem vai jogar?" value="'
-      +esc(oname||state.setupPlayerNames[def.id]||"")+'" '+((isHost()&&!owner)?"":"disabled")+' data-player-name="'+def.id+'" />'
+      +esc(oname||state.setupPlayerNames[def.id]||"")+'" '+(((isHost()&&!owner)||owner===myId)?"":"disabled")+' data-player-name="'+def.id+'" />'
       +claimBtn
       +"</article>";
   }).join("");
@@ -1447,6 +1778,44 @@ function renderHeroChips(){
     b.addEventListener("click",function(){ heroClicked(b.getAttribute("data-hero")); });
   });
 }
+/* Há algo por perto para a ação rápida? (ponto de interesse, baú, NPC,
+   passagem ou inimigo ao alcance) Habilidade, poção e dado não contam:
+   são ações que não dependem de estar perto de nada. */
+function hasNearbyQuickAction(scene,hero){
+  for(var i=0;i<scene.pois.length;i++){
+    var poi=scene.pois[i];
+    if(poi.once&&state.poiDone.indexOf(poi.id)>=0) continue;
+    if(manhattan(hero,poi.cell)<=1) return true;
+  }
+  if(state.battle){
+    var range=hero.id==="mira"?3:1;
+    for(var j=0;j<state.battle.enemies.length;j++){
+      var e=state.battle.enemies[j];
+      if(e.pv>0&&manhattan(hero,e)<=range) return true;
+    }
+  }
+  return false;
+}
+/* Depois de andar, se a ação extra continua livre mas não há nada por
+   perto para usá-la, pergunta se quer encerrar o turno. Só o jogador da
+   vez vê; "Continuar" não pergunta de novo na mesma casa/turno, mas se
+   ele andar para outro lugar e continuar sem nada por perto, pergunta. */
+function checkEndTurnPrompt(){
+  var box=$("endturn-prompt");
+  var curId=state&&state.started?currentHeroId(state):null;
+  var cur=curId?heroState(state,curId):null;
+  var show=false;
+  if(cur&&canControl(state,myId,curId)&&!cur.acted&&cur.steps<3&&cur.pv>0){
+    var key=state.turn+":"+state.turnIndex+":"+curId+":"+cur.c+","+cur.r;
+    if(key!==dismissedPromptKey&&!hasNearbyQuickAction(sceneById(state.sceneId),cur)){
+      show=true;
+      box._key=key;
+      $("endturn-prompt-text").textContent=
+        "Não há nada por perto de "+hName(state,curId)+" para fazer uma ação rápida. Deseja encerrar seu turno?";
+    }
+  }
+  box.classList.toggle("hidden",!show);
+}
 function renderActions(){
   var box=$("actions"), html="";
   var sel=selectedHero?heroState(state,selectedHero):null;
@@ -1579,17 +1948,18 @@ function speak(text){
 $("btn-create").addEventListener("click",createRoom);
 $("btn-join").addEventListener("click",function(){ joinRoom(); });
 $("btn-solo").addEventListener("click",soloRoom);
-$("join-code").addEventListener("input",function(){ this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,""); });
+$("join-code").addEventListener("input",function(){ this.value=normalizeCode(this.value).slice(0,5); });
 $("join-code").addEventListener("keydown",function(e){ if(e.key==="Enter") joinRoom(); });
 $("player-name").addEventListener("keydown",function(e){ if(e.key==="Enter") createRoom(); });
 $("btn-leave").addEventListener("click",leaveRoom);
+$("btn-retry").addEventListener("click",function(){ if(lobbyRetryFn) lobbyRetryFn(); });
 $("btn-copy-code").addEventListener("click",function(){
   if(role==="solo"){ toast("No modo teste não há código. Crie uma sala para jogar com um amigo."); return; }
   copyText(roomCode,"Código "+roomCode+" copiado!");
 });
 $("btn-copy-invite").addEventListener("click",function(){
   if(role==="solo"){ toast("No modo teste não há convite. Crie uma sala para jogar com um amigo."); return; }
-  copyText("Vem jogar O Mistério da Lanterna de Vagalume comigo! Abra a página do jogo online, escreva seu nome e entre na sala com o código: "+roomCode,
+  copyText("Vem jogar O Mistério da Lanterna de Vagalume comigo! Abra a página do jogo online, escreva seu nome, digite o código "+roomCode+" e toque em \u201cEntrar na sala\u201d (não crie outra sala!). Você entrou de verdade quando aparecer \u201cConectado ao mestre\u201d.",
     "Convite copiado! Cole no WhatsApp do seu amigo.");
 });
 $("btn-fullscreen").addEventListener("click",function(){
@@ -1610,6 +1980,14 @@ $("btn-reset").addEventListener("click",function(){
     {label:"Cancelar",fn:hideBanner}]);
 });
 $("btn-start").addEventListener("click",function(){ sendIntent({type:"hostStart"}); });
+$("btn-prompt-end").addEventListener("click",function(){
+  $("endturn-prompt").classList.add("hidden");
+  sendIntent({type:"endTurn"});
+});
+$("btn-prompt-continue").addEventListener("click",function(){
+  dismissedPromptKey=$("endturn-prompt")._key||"";
+  $("endturn-prompt").classList.add("hidden");
+});
 $("btn-setup-again").addEventListener("click",function(){ sendIntent({type:"hostSetup"}); });
 $("chat-form").addEventListener("submit",function(e){
   e.preventDefault();
@@ -1628,7 +2006,7 @@ $("tab-journal").addEventListener("click",function(){
 (function(){
   var params=new URLSearchParams(window.location.search);
   var code=params.get("sala")||params.get("codigo");
-  if(code) $("join-code").value=code.toUpperCase().slice(0,5);
+  if(code) $("join-code").value=normalizeCode(code).slice(0,5);
   if(window.speechSynthesis) speechSynthesis.getVoices();
 })();
 </script>
