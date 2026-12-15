@@ -157,7 +157,15 @@
   .setup-sheet li{display:flex;justify-content:space-between}
   .setup-equip,.setup-ability{margin:0;font-weight:700;line-height:1.45}
   .setup-card>button:last-child{min-height:50px}
-  @media (prefers-reduced-motion:reduce){ .token{transition:none} }
+  #turn-banner{margin:0 0 10px;background:var(--panel);border:3px solid var(--line);border-radius:18px;padding:12px 18px;font-family:"Baloo 2","Nunito",sans-serif;font-size:clamp(19px,2.6vw,27px);font-weight:800;line-height:1.25}
+  #turn-banner.mine{background:linear-gradient(180deg,var(--amber2),var(--amber));color:#4a2f00;border-color:#b97e14;box-shadow:var(--shadow)}
+  #turn-banner small{display:block;font-family:"Nunito",sans-serif;font-size:15px;font-weight:900;opacity:.85}
+  #turn-notice{position:fixed;left:50%;top:calc(18px + env(safe-area-inset-top,0px));transform:translateX(-50%) translateY(-16px);z-index:70;pointer-events:none;opacity:0;transition:.25s;width:min(680px,94vw);background:#10241a;color:#fdf6e3;border:3px solid var(--amber);border-radius:22px;padding:16px 22px;font-family:"Baloo 2","Nunito",sans-serif;font-size:clamp(20px,3.4vw,30px);font-weight:800;line-height:1.3;text-align:center;box-shadow:var(--shadow)}
+  #turn-notice.show{opacity:1;transform:translateX(-50%)}
+  .hero-chip.current{background:color-mix(in srgb,var(--amber) 28%,var(--chip));box-shadow:inset 0 0 0 3px var(--amber)}
+  .token.current .tag{background:var(--amber);color:#4a2f00;border-color:#fff8e6}
+  .token.current{z-index:6}
+  @media (prefers-reduced-motion:reduce){ .token{transition:none} #turn-notice{transition:none} }
 </style>
 </head>
 <body>
@@ -223,6 +231,7 @@
         <h2 id="scene-name">Vila do Mel</h2>
         <span id="objective"></span>
       </div>
+      <div id="turn-banner" aria-live="polite"></div>
       <div id="map-wrap">
         <img id="map-img" class="map" alt="Mapa ilustrado da cena" />
         <svg id="map-svg" preserveAspectRatio="none" aria-label="Grade de passos do mapa"></svg>
@@ -261,13 +270,12 @@
       <div class="card" id="host-card">
         <h3>🏮 Mestre da sala</h3>
         <div class="row">
-          <button id="btn-turn" class="btn-green">▶ Novo turno</button>
           <select id="scene-select" aria-label="Trocar de cena"></select>
         </div>
         <div class="row" style="margin-top:9px">
           <button id="btn-reset" class="btn-red">↺ Resetar a sala</button>
         </div>
-        <p style="color:var(--muted);font-weight:700;margin:10px 0 0">O mestre troca de cena, passa o turno (os inimigos agem) e controla os heróis que ninguém escolheu. O reset vale só para esta sala online.</p>
+        <p style="color:var(--muted);font-weight:700;margin:10px 0 0">Os turnos passam sozinhos, na ordem dos heróis: quando um jogador gasta os passos e a ação extra (ou toca em “Encerrar meu turno”), a vez vai para o próximo. Depois do último, os inimigos agem e a rodada recomeça pelo primeiro jogador. O mestre troca de cena e controla os heróis que ninguém escolheu. O reset vale só para esta sala online.</p>
       </div>
 
       <div class="card">
@@ -294,6 +302,7 @@
 </section>
 
 <div id="toast" role="status"></div>
+<div id="turn-notice" role="alert" aria-live="assertive"></div>
 
 <script>
 /* ================= Dados da campanha (mesmos do mapa original) ================= */
@@ -373,6 +382,84 @@ function isExplored(state,scene,c,r){
   var list=state.explored[scene.id]||[];
   return list.indexOf(cellKey(c,r))>=0;
 }
+/* ============ Turnos automáticos: ordem dos heróis selecionados ============ */
+function currentHeroId(state){
+  if(!state.activeHeroes||!state.activeHeroes.length) return null;
+  var i=state.turnIndex||0;
+  if(i<0||i>=state.activeHeroes.length) i=0;
+  return state.activeHeroes[i];
+}
+function heroTurnName(state,heroId){
+  if(!heroId) return "ninguém";
+  var name=hName(state,heroId), playerName=null;
+  var owner=state.claims?state.claims[heroId]:null;
+  if(owner){ var p=playerById(state,owner); if(p) playerName=p.name; }
+  if(!playerName&&state.setupPlayerNames) playerName=state.setupPlayerNames[heroId]||null;
+  return (playerName&&playerName!==name)?name+" ("+playerName+")":name;
+}
+function recordTurnNotice(state,notice){
+  state.turnNotice=notice;
+  state.turnNoticeId=(state.turnNoticeId||0)+1;
+  journal(state,notice);
+  state.chat.push({name:"🏮 Lup",text:notice});
+  if(state.chat.length>80) state.chat=state.chat.slice(-80);
+}
+function appendTurnNotice(state,notice){
+  state.narration=(state.narration?state.narration+" ":"")+notice;
+  recordTurnNotice(state,notice);
+}
+function enemiesAct(state){
+  var scene=sceneById(state.sceneId), notes=[];
+  if(!state.battle) return notes;
+  state.battle.enemies.forEach(function(e){
+    if(e.pv<=0) return;
+    var target=null,bd=99;
+    state.heroes.forEach(function(hh){ if(state.activeHeroes.indexOf(hh.id)>=0&&hh.pv>0&&manhattan(e,hh)<bd){bd=manhattan(e,hh);target=hh;} });
+    if(!target) return;
+    var occ=occupiedSet(state,null); delete occ[cellKey(e.c,e.r)];
+    var reach=reachable(scene,e,2,state.flags,occ);
+    var bestCell={c:e.c,r:e.r},bestDist=manhattan(e,target);
+    Object.keys(reach).forEach(function(k){
+      var cell=reach[k][reach[k].length-1];
+      var dist=manhattan(cell,target);
+      if(dist<bestDist){bestDist=dist;bestCell=cell;}
+    });
+    e.c=bestCell.c; e.r=bestCell.r;
+    if(manhattan(e,target)<=1){
+      var dmg=state.battle.shaken?1:2;
+      target.pv=Math.max(0,target.pv-dmg);
+      notes.push(e.name+" acerta "+hName(state,target.id)+" e tira "+dmg+" de PV"+(target.pv<=0?". "+hName(state,target.id)+" senta cansado — curem ele!":"")+".");
+    }else notes.push(e.name+" se aproxima, de olho no grupo.");
+  });
+  state.battle.shaken=false;
+  return notes;
+}
+/* Passa a vez sozinho: próximo da ordem, ou fim da rodada (inimigos agem e
+   recomeça pelo primeiro jogador, com passos/ação de todos renovados). */
+function advanceTurn(state,endedId,freshNarration){
+  if(!state.activeHeroes.length) return;
+  var idx=state.activeHeroes.indexOf(endedId);
+  if(idx<0) idx=state.turnIndex||0;
+  var endedName=heroTurnName(state,endedId), notice;
+  if(idx<state.activeHeroes.length-1){
+    state.turnIndex=idx+1;
+    var next=heroState(state,currentHeroId(state));
+    if(next){ next.steps=3; next.acted=false; next.abilityUsed=false; }
+    notice="⏰ Turno de "+endedName+" acabou. Agora é a vez de "+heroTurnName(state,currentHeroId(state))+"!";
+  }else{
+    var notes=enemiesAct(state);
+    state.turn++;
+    state.heroes.forEach(function(hh){ hh.steps=3; hh.acted=false; hh.abilityUsed=false; });
+    state.turnIndex=0;
+    notice="⏰ Turno de "+endedName+" acabou. A rodada acabou! "
+      +(notes.length?"Vez dos inimigos: "+notes.join(" ")+" ":"")
+      +"Recomeçando pelo primeiro jogador: "+heroTurnName(state,currentHeroId(state))+". Rodada "+state.turn+"!";
+  }
+  if(freshNarration&&state.narration) state.narration=state.narration+" "+notice;
+  else state.narration=notice+" Ande até 3 losangos e faça 1 ação extra — ou toque em “Encerrar meu turno”.";
+  recordTurnNotice(state,notice);
+  updateExplored(state);
+}
 function journal(state,text){
   state.journal.push(text);
   if(state.journal.length>80) state.journal=state.journal.slice(-80);
@@ -389,6 +476,7 @@ function startBattleIfAny(state){
 function enterScene(state,sceneId,keepNarration){
   var scene=sceneById(sceneId);
   state.sceneId=scene.id;
+  state.turnIndex=0;
   var ai=0;
   state.heroes.forEach(function(h){
     if(state.activeHeroes.indexOf(h.id)<0) return;
@@ -401,7 +489,7 @@ function enterScene(state,sceneId,keepNarration){
   updateExplored(state);
 }
 function freshRoom(hostPlayer){
-  var state={ v:1, sceneId:"vila", turn:1, lamp:false, flags:[], poiDone:[],
+  var state={ v:1, sceneId:"vila", turn:1, turnIndex:0, turnNotice:"", turnNoticeId:0, lamp:false, flags:[], poiDone:[],
     inventory:["Lamparina da Dona Pipoca"], explored:{}, narration:"", journal:[], chat:[],
     battle:null, battlesDone:[], claims:{}, players:[hostPlayer], lastDice:null, seq:0,
     started:false, everStarted:false, activeHeroes:HEROES.map(function(h){return h.id;}), heroNames:{}, setupPlayerNames:{},
@@ -449,6 +537,15 @@ function applyIntent(state,playerId,intent,rng){
     if(!canControl(state,playerId,heroId)) return "notyours";
     return h;
   }
+  function turnGuard(hero){
+    if(!state.started) return {ok:false,error:"A aventura ainda não começou. O mestre toca em “Começar a aventura”."};
+    if(currentHeroId(state)!==hero.id)
+      return {ok:false,error:"Agora é a vez de "+heroTurnName(state,currentHeroId(state))+". Aguarde a sua vez!"};
+    return null;
+  }
+  function maybeAutoEnd(hero,freshNarration){
+    if(hero.steps<=0&&hero.acted) advanceTurn(state,hero.id,freshNarration);
+  }
   switch(intent.type){
     case "claim": {
       if(state.activeHeroes.indexOf(intent.heroId)<0) return {ok:false,error:"Esse personagem não vai jogar nesta partida."};
@@ -470,6 +567,7 @@ function applyIntent(state,playerId,intent,rng){
       var h=needHero(intent.heroId);
       if(!h) return {ok:false,error:"Herói não encontrado."};
       if(h==="notyours") return {ok:false,error:"Esse herói é de outro jogador."};
+      var mg=turnGuard(h); if(mg) return mg;
       if(h.pv<=0) return {ok:false,error:hName(state,h.id)+" está cansado demais para andar. Cure com poção ou com a Lira!"};
       if(h.steps<=0) return {ok:false,error:hName(state,h.id)+" já gastou os passos deste turno."};
       var reach=reachable(scene,h,h.steps,state.flags,occupiedSet(state,h.id));
@@ -479,12 +577,14 @@ function applyIntent(state,playerId,intent,rng){
       h.c=intent.c; h.r=intent.r; h.steps-=path.length;
       updateExplored(state);
       journal(state,hName(state,h.id)+" andou "+path.length+(path.length===1?" passo.":" passos."));
+      maybeAutoEnd(h,false);
       return {ok:true};
     }
     case "poi": {
       var ph=needHero(intent.heroId);
       if(!ph) return {ok:false,error:"Herói não encontrado."};
       if(ph==="notyours") return {ok:false,error:"Esse herói é de outro jogador."};
+      var pg=turnGuard(ph); if(pg) return pg;
       if(ph.acted) return {ok:false,error:hName(state,ph.id)+" já usou a ação extra deste turno."};
       var poi=null;
       scene.pois.forEach(function(p){ if(p.id===intent.poiId) poi=p; });
@@ -493,9 +593,13 @@ function applyIntent(state,playerId,intent,rng){
       if(manhattan(ph,poi.cell)>1) return {ok:false,error:"Ande até um losango vizinho de "+poi.name+" primeiro."};
       ph.acted=true;
       if(poi.travelTo){
+        var travelerName=heroTurnName(state,ph.id);
         state.narration=poi.success;
         enterScene(state,poi.travelTo,true);
         state.narration=poi.success+" "+sceneById(poi.travelTo).intro;
+        appendTurnNotice(state,"⏰ Turno de "+travelerName+" acabou com a viagem. Nova cena: "
+          +sceneById(poi.travelTo).name+". Recomeçando pelo primeiro jogador: "
+          +heroTurnName(state,currentHeroId(state))+". Vez de "+heroTurnName(state,currentHeroId(state))+"!");
         return {ok:true};
       }
       if(poi.jumpTo){
@@ -503,6 +607,7 @@ function applyIntent(state,playerId,intent,rng){
         state.narration=poi.success;
         updateExplored(state);
         journal(state,"O grupo usou: "+poi.name+".");
+        maybeAutoEnd(ph,true);
         return {ok:true};
       }
       var bonus=heroDef(ph.id).attrs[poi.attr]+(state.battle&&state.battle.songBonus?1:0);
@@ -517,12 +622,14 @@ function applyIntent(state,playerId,intent,rng){
       if(poi.flag&&state.flags.indexOf(poi.flag)<0) state.flags.push(poi.flag);
       if(poi.flag==="lareira-cura") state.heroes.forEach(function(hh){ if(state.activeHeroes.indexOf(hh.id)>=0) hh.pv=Math.min(12,hh.pv+2); });
       journal(state,hName(state,ph.id)+": "+poi.action+" — dado "+roll.total+" ("+(success?"conseguiu":"não conseguiu")+").");
+      maybeAutoEnd(ph,true);
       return {ok:true};
     }
     case "attack": {
       var ah=needHero(intent.heroId);
       if(!ah) return {ok:false,error:"Herói não encontrado."};
       if(ah==="notyours") return {ok:false,error:"Esse herói é de outro jogador."};
+      var ag=turnGuard(ah); if(ag) return ag;
       if(!state.battle) return {ok:false,error:"Não há batalha agora."};
       if(ah.acted) return {ok:false,error:hName(state,ah.id)+" já agiu neste turno."};
       var enemy=null;
@@ -551,12 +658,14 @@ function applyIntent(state,playerId,intent,rng){
       if(state.battle.enemies.every(function(e){return e.pv<=0;})){
         endBattle(state,scene.battle.winText,scene.battle.peaceFlag);
       }
+      maybeAutoEnd(ah,true);
       return {ok:true};
     }
     case "peace": {
       var pph=needHero(intent.heroId);
       if(!pph) return {ok:false,error:"Herói não encontrado."};
       if(pph==="notyours") return {ok:false,error:"Esse herói é de outro jogador."};
+      var ppg=turnGuard(pph); if(ppg) return ppg;
       if(!state.battle||!scene.battle) return {ok:false,error:"Não há batalha agora."};
       if(pph.acted) return {ok:false,error:hName(state,pph.id)+" já agiu neste turno."};
       var opt=scene.battle.peace[intent.index];
@@ -573,12 +682,14 @@ function applyIntent(state,playerId,intent,rng){
         state.narration=hName(state,pph.id)+" tenta, mas ainda não convenceu. Eles olham desconfiados... Tentem de novo ou lutem!";
         journal(state,hName(state,pph.id)+" tentou fazer as pazes e não conseguiu (dado "+proll.total+").");
       }
+      maybeAutoEnd(pph,true);
       return {ok:true};
     }
     case "ability": {
       var bh=needHero(intent.heroId);
       if(!bh) return {ok:false,error:"Herói não encontrado."};
       if(bh==="notyours") return {ok:false,error:"Esse herói é de outro jogador."};
+      var bg=turnGuard(bh); if(bg) return bg;
       if(bh.acted) return {ok:false,error:hName(state,bh.id)+" já agiu neste turno."};
       if(bh.abilityUsed) return {ok:false,error:"A habilidade já foi usada neste turno."};
       bh.acted=true; bh.abilityUsed=true;
@@ -609,12 +720,14 @@ function applyIntent(state,playerId,intent,rng){
         state.narration="Bento toca a Canção Animada no alaúde e todo mundo bate o pé no ritmo: +1 no próximo teste do grupo!";
       }
       journal(state,hName(state,bh.id)+" usou "+def.ability+".");
+      maybeAutoEnd(bh,true);
       return {ok:true};
     }
     case "potion": {
       var oh=needHero(intent.heroId);
       if(!oh) return {ok:false,error:"Herói não encontrado."};
       if(oh==="notyours") return {ok:false,error:"Esse herói é de outro jogador."};
+      var og=turnGuard(oh); if(og) return og;
       if(!oh.potion) return {ok:false,error:hName(state,oh.id)+" não tem poção de cura."};
       if(oh.pv>=12) return {ok:false,error:hName(state,oh.id)+" já está com o PV cheio."};
       oh.potion=false;
@@ -623,6 +736,17 @@ function applyIntent(state,playerId,intent,rng){
       state.lastDice={label:hName(state,oh.id)+" bebe a poção de cura (1d6)",dice:[pheal],total:pheal,by:player.name,success:true};
       state.narration=hName(state,oh.id)+" bebe a poção borbulhante e recupera "+pheal+" de PV. Tem gosto de morango com mel!";
       journal(state,state.narration);
+      return {ok:true};
+    }
+    case "endTurn": {
+      if(!state.started) return {ok:false,error:"A aventura ainda não começou."};
+      var curId=currentHeroId(state);
+      if(!curId) return {ok:false,error:"Nenhum herói na partida."};
+      /* Quem controla o herói da vez encerra; o mestre também pode passar a
+         vez (ex.: jogador da vez desconectou), para a partida não travar. */
+      if(!canControl(state,playerId,curId)&&!player.host)
+        return {ok:false,error:"Agora é a vez de "+heroTurnName(state,curId)+". Só quem joga com ele pode encerrar esse turno."};
+      advanceTurn(state,curId,false);
       return {ok:true};
     }
     case "lamp": {
@@ -683,6 +807,8 @@ function applyIntent(state,playerId,intent,rng){
       enterScene(state,state.sceneId,!first);
       if(!first) state.narration="A aventura continua em "+sceneById(state.sceneId).name+" com "+state.activeHeroes.length+(state.activeHeroes.length===1?" herói":" heróis")+" na partida!";
       journal(state,"Partida com "+state.activeHeroes.length+" herói(s): "+state.activeHeroes.map(function(id){return hName(state,id);}).join(", ")+".");
+      appendTurnNotice(state,"⭐ Começando pelo primeiro jogador: "+heroTurnName(state,currentHeroId(state))
+        +". Vez de "+heroTurnName(state,currentHeroId(state))+"! Ande até 3 losangos e faça 1 ação extra.");
       return {ok:true};
     }
     case "hostSetup": {
@@ -693,40 +819,9 @@ function applyIntent(state,playerId,intent,rng){
     case "hostScene": {
       if(!player.host) return {ok:false,error:"Só o mestre troca de cena."};
       enterScene(state,intent.sceneId);
-      return {ok:true};
-    }
-    case "hostTurn": {
-      if(!player.host) return {ok:false,error:"Só o mestre passa o turno."};
-      state.turn++;
-      var notes=[];
-      if(state.battle){
-        state.battle.enemies.forEach(function(e){
-          if(e.pv<=0) return;
-          var target=null,bd=99;
-          state.heroes.forEach(function(hh){ if(state.activeHeroes.indexOf(hh.id)>=0&&hh.pv>0&&manhattan(e,hh)<bd){bd=manhattan(e,hh);target=hh;} });
-          if(!target) return;
-          var occ=occupiedSet(state,null); delete occ[cellKey(e.c,e.r)];
-          var reach=reachable(scene,e,2,state.flags,occ);
-          var bestCell={c:e.c,r:e.r},bestDist=manhattan(e,target);
-          Object.keys(reach).forEach(function(k){
-            var cell=reach[k][reach[k].length-1];
-            var dist=manhattan(cell,target);
-            if(dist<bestDist){bestDist=dist;bestCell=cell;}
-          });
-          e.c=bestCell.c; e.r=bestCell.r;
-          if(manhattan(e,target)<=1){
-            var dmg=state.battle.shaken?1:2;
-            target.pv=Math.max(0,target.pv-dmg);
-            notes.push(e.name+" acerta "+hName(state,target.id)+" e tira "+dmg+" de PV"+(target.pv<=0?". "+hName(state,target.id)+" senta cansado — curem ele!":"")+".");
-          }else notes.push(e.name+" se aproxima, de olho no grupo.");
-        });
-        state.battle.shaken=false;
-      }
-      state.heroes.forEach(function(hh){ hh.steps=3; hh.acted=false; hh.abilityUsed=false; });
-      state.narration=notes.length?notes.join(" ")+" Novo turno: cada herói anda até 3 losangos e faz 1 ação extra."
-        :"Novo turno! Cada herói anda até 3 losangos e faz 1 ação extra (investigar, abrir baú, conversar...).";
-      journal(state,"Turno "+state.turn+" começou.");
-      updateExplored(state);
+      if(state.started) appendTurnNotice(state,"⭐ Nova cena: "+sceneById(state.sceneId).name
+        +". Recomeçando pelo primeiro jogador: "+heroTurnName(state,currentHeroId(state))
+        +". Vez de "+heroTurnName(state,currentHeroId(state))+"!");
       return {ok:true};
     }
     case "hostReset": {
@@ -757,7 +852,7 @@ var CODE_CHARS="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 var myId="p"+Math.random().toString(36).slice(2,10);
 var myName="", role=null, roomCode="", state=null, selectedHero=null;
 var peer=null, hostConn=null, guestConns={}, connPlayer={};
-var lastNarration="", displayPos={}, animating={};
+var lastNarration="", displayPos={}, animating={}, lastTurnKey="", lastTurnNoticeId=0;
 var $=function(id){return document.getElementById(id);};
 
 function toast(msg){
@@ -855,7 +950,8 @@ function enterGame(){
   $("game").classList.remove("hidden");
   $("room-code").textContent=role==="solo"?"TESTE":roomCode;
   buildSceneSelect();
-  lastNarration="";
+  lastNarration=""; lastTurnKey="";
+  lastTurnNoticeId=state?(state.turnNoticeId||0):0;
   render();
 }
 function createRoom(){
@@ -992,7 +1088,7 @@ function soloRoom(){
 function leaveRoom(){
   if(peer&&!peer.destroyed){ try{peer.destroy();}catch(e){} }
   peer=null; hostConn=null; guestConns={}; connPlayer={}; state=null; role=null; selectedHero=null;
-  displayPos={}; lastNarration="";
+  displayPos={}; lastNarration=""; lastTurnKey=""; lastTurnNoticeId=0;
   if(window.speechSynthesis) speechSynthesis.cancel();
   $("game").classList.add("hidden");
   $("lobby").classList.remove("hidden");
@@ -1036,6 +1132,12 @@ function ownerName(heroId){
 }
 function ensureSelected(){
   if(selectedHero&&(state.activeHeroes.indexOf(selectedHero)<0)) selectedHero=null;
+  var curId=currentHeroId(state);
+  var key=state.turn+":"+state.turnIndex+":"+curId+":"+state.sceneId;
+  if(state.started&&key!==lastTurnKey){
+    lastTurnKey=key;
+    if(curId&&canControl(state,myId,curId)) selectedHero=curId;
+  }
   if(!selectedHero){
     var mine=activeHeroes().filter(function(h){return state.claims[h.id]===myId;})[0];
     if(mine) selectedHero=mine.id;
@@ -1051,16 +1153,42 @@ function render(){
   $("btn-setup-again").classList.toggle("hidden",setupMode||!isHost());
   renderPlayers();
   if(setupMode){ renderSetup(); return; }
+  renderTurnBanner(); checkTurnNotice();
   renderScene(); renderHeroChips(); renderActions(); renderNarration();
   renderDice(); renderInventory(); renderChat(); renderJournal(); renderHint();
   $("host-card").classList.toggle("hidden",!isHost());
   var sel=$("scene-select"); if(sel.value!==state.sceneId) sel.value=state.sceneId;
+}
+function renderTurnBanner(){
+  var curId=currentHeroId(state), cur=curId?heroState(state,curId):null;
+  var banner=$("turn-banner");
+  if(!cur){ banner.textContent=""; return; }
+  var mine=canControl(state,myId,curId);
+  banner.className=mine?"mine":"";
+  banner.innerHTML=(mine?"⭐ É a sua vez, ":"⏳ Vez de ")+esc(heroTurnName(state,curId))+"!"
+    +"<small>Rodada "+state.turn+" · ordem: "
+    +state.activeHeroes.map(function(id,i){ return (i+1)+". "+esc(hName(state,id))+(id===curId?" ⭐":""); }).join(" → ")
+    +"<br/>"+esc(hName(state,curId))+": "+cur.steps+" passo(s) e "
+    +(cur.acted?"ação extra já usada":"1 ação extra livre")
+    +". Gastando os passos e a ação, a vez passa sozinha para o próximo.</small>";
+}
+function checkTurnNotice(){
+  var id=state.turnNoticeId||0;
+  if(id===lastTurnNoticeId) return;
+  lastTurnNoticeId=id;
+  if(!state.turnNotice) return;
+  var el=$("turn-notice");
+  el.textContent=state.turnNotice;
+  el.classList.add("show");
+  clearTimeout(el._h);
+  el._h=setTimeout(function(){ el.classList.remove("show"); },5200);
 }
 function renderPlayers(){
   $("players").innerHTML=state.players.map(function(p){
     var heroId=null;
     Object.keys(state.claims).forEach(function(hid){ if(state.claims[hid]===p.id) heroId=hid; });
     return '<div class="player"><span class="conn-dot'+(p.connected?"":" off")+'"></span>'
+      +(heroId&&heroId===currentHeroId(state)?"⭐ ":"")
       +esc(p.name)+(p.id===myId?" (você)":"")
       +(p.host?'<span class="badge">mestre</span>':"")
       +(heroId?'<span style="color:var(--muted)">· '+esc(hName(state,heroId))+"</span>":"")
@@ -1140,7 +1268,7 @@ function renderSetup(){
 function renderScene(){
   var scene=sceneById(state.sceneId);
   $("scene-name").textContent=scene.name;
-  $("objective").textContent="🎯 "+scene.objective+" · Turno "+state.turn;
+  $("objective").textContent="🎯 "+scene.objective+" · Rodada "+state.turn;
   var wrap=$("map-wrap");
   wrap.style.aspectRatio=scene.W+" / "+scene.H;
   var img=$("map-img");
@@ -1149,7 +1277,7 @@ function renderScene(){
   var svg=$("map-svg");
   svg.setAttribute("viewBox","0 0 "+scene.W+" "+scene.H);
   var sel=selectedHero?heroState(state,selectedHero):null;
-  var canMove=sel&&canControl(state,myId,sel.id)&&sel.steps>0&&sel.pv>0;
+  var canMove=sel&&sel.id===currentHeroId(state)&&canControl(state,myId,sel.id)&&sel.steps>0&&sel.pv>0;
   var reach=canMove?reachable(scene,sel,sel.steps,state.flags,occupiedSet(state,sel.id)):{};
   var html="";
   for(var c=0;c<scene.cols;c++) for(var r=0;r<scene.rows;r++){
@@ -1196,8 +1324,10 @@ function poiClicked(poiId){
   scene.pois.forEach(function(p){ if(p.id===poiId) poi=p; });
   if(!poi) return;
   var sel=selectedHero?heroState(state,selectedHero):null;
-  if(sel&&canControl(state,myId,sel.id)&&manhattan(sel,poi.cell)<=1){
+  if(sel&&sel.id===currentHeroId(state)&&canControl(state,myId,sel.id)&&manhattan(sel,poi.cell)<=1){
     sendIntent({type:"poi",heroId:sel.id,poiId:poiId});
+  }else if(currentHeroId(state)!==(sel&&sel.id)){
+    toast("Agora é a vez de "+heroTurnName(state,currentHeroId(state))+". Aguarde a sua vez!");
   }else{
     toast(poi.name+": ande com seu herói até um losango vizinho e use o botão de ação.");
   }
@@ -1233,14 +1363,15 @@ function renderTokens(scene){
     alive["hero-"+h.id]=true;
     el._heroId=h.id;
     var mine=state.claims[h.id]===myId;
-    el.className="token"+(mine?" mine":"")+(selectedHero===h.id?" selected":"");
+    var isCur=h.id===currentHeroId(state);
+    el.className="token"+(mine?" mine":"")+(selectedHero===h.id?" selected":"")+(isCur?" current":"");
     var oname=ownerName(h.id);
-    var sig=h.pv+"|"+(selectedHero===h.id)+"|"+(oname||"")+"|"+hName(state,h.id);
+    var sig=h.pv+"|"+(selectedHero===h.id)+"|"+isCur+"|"+(oname||"")+"|"+hName(state,h.id);
     if(el._sig!==sig){
       el._sig=sig;
       el.innerHTML=figureSVG(def,60)
         +(oname?'<span class="owner">'+esc(oname)+"</span>":"")
-        +'<span class="tag">'+esc(hName(state,h.id))+" ♥"+h.pv+"</span>"
+        +'<span class="tag">'+(isCur?"⭐ ":"")+esc(hName(state,h.id))+" ♥"+h.pv+"</span>"
         +'<span class="pvbar" style="width:78%"><i style="width:'+Math.round(h.pv/12*100)+'%'+(h.pv<=4?";background:#e2703a":"")+'"></i></span>';
     }
     if(!displayPos[h.id]) displayPos[h.id]={c:h.c,r:h.r};
@@ -1300,12 +1431,14 @@ function heroClicked(heroId){
   else toast(hName(state,heroId)+" é o herói de "+ownerName(heroId)+".");
 }
 function renderHeroChips(){
-  $("heroes").innerHTML=activeHeroes().map(function(h){
+  $("heroes").innerHTML=activeHeroes().map(function(h,i){
     var def=heroDef(h.id), oname=ownerName(h.id);
     var steps="●".repeat(h.steps)+"○".repeat(3-h.steps);
-    return '<button class="hero-chip'+(selectedHero===h.id?" selected":"")+'" data-hero="'+h.id+'">'
+    var isCur=h.id===currentHeroId(state);
+    return '<button class="hero-chip'+(selectedHero===h.id?" selected":"")+(isCur?" current":"")+'" data-hero="'+h.id+'">'
       +'<span class="dot" style="background:'+def.color+'">'+esc(hName(state,h.id).charAt(0))+"</span>"
-      +'<span class="grow"><b>'+esc(hName(state,h.id))+"</b> ♥"+h.pv+"/12 "
+      +'<span class="grow"><b>'+(i+1)+". "+esc(hName(state,h.id))+"</b> ♥"+h.pv+"/12 "
+      +(isCur?"⭐ <b>vez agora</b> ":"")
       +'<span class="steps" title="passos">'+steps+"</span>"
       +"<small>"+(oname?"jogador: "+esc(oname):(isHost()?"livre — você controla":"livre — toque para jogar com ele"))
       +(h.acted?" · já agiu":"")+(h.potion?" · 🧪 poção":"")+"</small></span></button>";
@@ -1322,6 +1455,10 @@ function renderActions(){
     html="<p style='font-weight:800;margin:0'>Escolha um herói livre na lista acima para jogar com ele.</p>";
   }else if(!canControl(state,myId,sel.id)){
     html="<p style='font-weight:800;margin:0'>"+esc(hName(state,sel.id))+" é o herói de "+esc(ownerName(sel.id)||"outro jogador")+". Escolha um herói livre para você.</p>";
+  }else if(sel.id!==currentHeroId(state)){
+    html="<p style='font-weight:800;margin:0'>⏳ Agora é a vez de <b>"+esc(heroTurnName(state,currentHeroId(state)))
+      +"</b>. Quando chegar a vez de "+esc(hName(state,sel.id))+", os passos e a ação extra dele já vêm renovados.</p>";
+    if(state.claims[sel.id]===myId) html+='<button class="btn-ghost" data-act="release">Soltar '+esc(hName(state,sel.id))+" para outro jogador</button>";
   }else{
     var def=heroDef(sel.id);
     scene.pois.forEach(function(poi){
@@ -1347,6 +1484,12 @@ function renderActions(){
     html+='<button data-act="potion" '+(!sel.potion||sel.pv>=12?"disabled":"")+">🧪 Poção de cura de "+esc(hName(state,sel.id))+" (♥"+sel.pv+"/12)</button>";
     if(state.claims[sel.id]===myId) html+='<button class="btn-ghost" data-act="release">Soltar '+esc(hName(state,sel.id))+" para outro jogador</button>";
   }
+  var curId=currentHeroId(state);
+  if(curId&&canControl(state,myId,curId)){
+    html+='<button class="btn-green" data-act="endturn">⏭️ Encerrar meu turno ('+esc(hName(state,curId))+")</button>";
+  }else if(curId&&isHost()){
+    html+='<button class="btn-ghost" data-act="endturn">⏭️ Passar a vez de '+esc(hName(state,curId))+" (mestre)</button>";
+  }
   html+='<button data-act="lamp">'+(state.lamp?"🏮 Apagar a lamparina":"🏮 Acender a lamparina (+3 de visão)")+"</button>";
   html+='<button data-act="roll">🎲 Rolar um dado (1d6)</button>';
   box.innerHTML=html;
@@ -1359,6 +1502,7 @@ function renderActions(){
       else if(act==="ability") sendIntent({type:"ability",heroId:selectedHero});
       else if(act==="potion") sendIntent({type:"potion",heroId:selectedHero});
       else if(act==="release") sendIntent({type:"release",heroId:selectedHero});
+      else if(act==="endturn") sendIntent({type:"endTurn"});
       else if(act==="lamp") sendIntent({type:"lamp"});
       else if(act==="roll") sendIntent({type:"roll"});
     });
@@ -1399,9 +1543,11 @@ function renderJournal(){
 function renderHint(){
   var sel=selectedHero?heroState(state,selectedHero):null;
   var txt="";
-  if(sel&&canControl(state,myId,sel.id)){
-    txt="<b>"+esc(hName(state,sel.id))+"</b>: "+sel.steps+" passo(s) e "+(sel.acted?"ação extra já usada":"1 ação extra livre")
-      +". Toque num <b>losango dourado numerado</b> para andar. Perto de um <b>!</b>, use o botão de ação para investigar, abrir baú ou conversar.";
+  if(sel&&canControl(state,myId,sel.id)&&sel.id===currentHeroId(state)){
+    txt="⭐ <b>É a vez de "+esc(heroTurnName(state,sel.id))+"</b>: "+sel.steps+" passo(s) e "+(sel.acted?"ação extra já usada":"1 ação extra livre")
+      +". Toque num <b>losango dourado numerado</b> para andar. Perto de um <b>!</b>, use o botão de ação para investigar, abrir baú ou conversar. Gastando passos e ação, a vez passa sozinha — ou toque em <b>“Encerrar meu turno”</b>.";
+  }else if(sel&&canControl(state,myId,sel.id)){
+    txt="⏳ Agora é a vez de <b>"+esc(heroTurnName(state,currentHeroId(state)))+"</b>. "+esc(hName(state,sel.id))+" joga quando chegar a vez dele na ordem.";
   }else if(sel){
     txt="Você está vendo <b>"+esc(hName(state,sel.id))+"</b>, herói de "+esc(ownerName(sel.id)||"outro jogador")+". Escolha um herói livre para jogar.";
   }else{
@@ -1457,7 +1603,6 @@ $("btn-fullscreen").addEventListener("click",function(){
 });
 $("btn-speak").addEventListener("click",function(){ if(state) speak(state.narration); });
 $("btn-stop-speak").addEventListener("click",function(){ if(window.speechSynthesis) speechSynthesis.cancel(); });
-$("btn-turn").addEventListener("click",function(){ sendIntent({type:"hostTurn"}); });
 $("scene-select").addEventListener("change",function(){ sendIntent({type:"hostScene",sceneId:this.value}); });
 $("btn-reset").addEventListener("click",function(){
   showBanner("Resetar a sala online? A aventura volta ao começo para todo mundo (só nesta sala — o mapa original não muda).",[
